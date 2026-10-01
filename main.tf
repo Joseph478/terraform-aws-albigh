@@ -365,13 +365,27 @@ resource "aws_launch_template" "template" {
         })
     }
 
+    tag_specifications {
+        resource_type = "volume"
+        tags = merge(local.common_tags, {
+            Name = "Volume${var.name_main}"
+        })
+    }
+
+    tag_specifications {
+        resource_type = "network-interface"
+        tags = merge(local.common_tags, {
+            Name = "ENI${var.name_main}"
+        })
+    }
+
     tags = local.common_tags
 
     lifecycle {
         ignore_changes = [tags["ORDEN"], tags["Name"]]
     }
 
-    user_data = local.user_data_script != null ? base64encode(local.user_data_script) : null
+    user_data =local.user_data_script != null ? base64encode(local.user_data_script) : null
 }
 
 resource "aws_autoscaling_group" "autoscaling_group" {
@@ -424,6 +438,8 @@ resource "aws_autoscaling_policy" "scale_up" {
 
     autoscaling_group_name = aws_autoscaling_group.autoscaling_group[0].name
 }
+# Nota: aws_autoscaling_policy, aws_wafv2_web_acl_association, aws_ecs_cluster_capacity_providers
+# y los sub-recursos de S3 (ownership, acl, versioning, policy, public access block) no soportan tags.
 
 resource "aws_autoscaling_policy" "scale_down" {
     count           = local.is_ec2 ? 1 : 0
