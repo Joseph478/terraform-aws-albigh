@@ -1,5 +1,6 @@
 locals {
     is_ec2    = var.launch_type == "EC2"
+    is_arm64  = startswith(var.instance_type, "t4g.")
     is_django = var.type_project == "django"
     app_port  = local.is_django ? 8000 : 80
 
@@ -297,7 +298,7 @@ resource "aws_wafv2_web_acl_association" "web_acl_association" {
 
 # ─── Recursos EC2 (solo cuando launch_type = "EC2") ──────────────────────────
 
-data "aws_ami" "ubuntu_ecs" {
+data "aws_ami" "ecs_optimized" {
     count       = local.is_ec2 ? 1 : 0
     most_recent = true
     owners      = ["amazon"]
@@ -320,15 +321,15 @@ data "aws_ami" "ubuntu_ecs" {
     }
     filter {
         name   = "architecture"
-        values = ["x86_64"]
+        values = [local.is_arm64 ? "arm64" : "x86_64"]
     }
 }
 
 resource "aws_launch_template" "template" {
     count         = local.is_ec2 ? 1 : 0
     name          = "template${var.name_main}"
-    image_id      = data.aws_ami.ubuntu_ecs[0].id
-    instance_type = "t3.medium"
+    image_id      = data.aws_ami.ecs_optimized[0].id
+    instance_type = var.instance_type
     key_name      = var.key_pair
 
     block_device_mappings {

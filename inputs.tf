@@ -37,6 +37,11 @@ variable "key_pair" {
     description = "Key pair of EC2"
     type = string
 }
+variable "instance_type" {
+    default     = "t3.medium"
+    description = "EC2 instance type for the ECS Auto Scaling Group. t4g types use the ARM64 ECS-optimized AMI."
+    type        = string
+}
 variable "role_ec2" {
     default     = "ROLE_PRIMARY"
     description = "EC2 instance profile role. Only used when launch_type = 'EC2'"
