@@ -4,6 +4,11 @@ locals {
     is_django = var.type_project == "django"
     app_port  = local.is_django ? 8000 : 80
 
+    # Un ASG de ECS nunca debe quedar con capacidad mínima cero.
+    asg_min_size         = max(var.asg_min_size, 1)
+    asg_max_size         = max(var.asg_max_size, local.asg_min_size)
+    asg_desired_capacity = min(max(var.asg_desired_capacity, local.asg_min_size), local.asg_max_size)
+
     default_bucket_name_log = "alb-logs-${replace(lower(var.name_main), "_", "-")}-${var.account_id}"
     bucket_name_log         = coalesce(var.bucket_name_log, local.default_bucket_name_log)
 
@@ -392,9 +397,12 @@ resource "aws_launch_template" "template" {
 resource "aws_autoscaling_group" "autoscaling_group" {
     count               = local.is_ec2 ? 1 : 0
     vpc_zone_identifier = var.private_subnets
-    desired_capacity    = var.asg_desired_capacity
-    max_size            = var.asg_max_size
-    min_size            = var.asg_min_size
+    # Solo es el valor inicial. Después ECS ajusta el desired capacity mediante
+    # el capacity provider; Terraform no debe volver a imponer este valor.
+    desired_capacity      = local.asg_desired_capacity
+    max_size              = local.asg_max_size
+    min_size              = local.asg_min_size
+    protect_from_scale_in = var.ecs_connect
     force_delete        = true
 
     launch_template {
@@ -416,6 +424,10 @@ resource "aws_autoscaling_group" "autoscaling_group" {
         "GroupTotalInstances",
     ]
 
+    lifecycle {
+        ignore_changes = [desired_capacity]
+    }
+
     dynamic "tag" {
         for_each = merge(local.common_tags, var.ecs_connect ? { AmazonECSManaged = "true" } : {})
         content {
@@ -427,7 +439,8 @@ resource "aws_autoscaling_group" "autoscaling_group" {
 }
 
 resource "aws_autoscaling_policy" "scale_up" {
-    count           = local.is_ec2 ? 1 : 0
+    # ECS capacity provider is the sole scaling controller when connected.
+    count           = local.is_ec2 && !var.ecs_connect ? 1 : 0
     name            = "ec2-policy-scale-up-${var.name_main}"
     adjustment_type = "ChangeInCapacity"
     policy_type     = "StepScaling"
@@ -443,7 +456,7 @@ resource "aws_autoscaling_policy" "scale_up" {
 # y los sub-recursos de S3 (ownership, acl, versioning, policy, public access block) no soportan tags.
 
 resource "aws_autoscaling_policy" "scale_down" {
-    count           = local.is_ec2 ? 1 : 0
+    count           = local.is_ec2 && !var.ecs_connect ? 1 : 0
     name            = "ec2-policy-scale-down-${var.name_main}"
     adjustment_type = "ChangeInCapacity"
     policy_type     = "StepScaling"
@@ -458,7 +471,7 @@ resource "aws_autoscaling_policy" "scale_down" {
 
 # Alarmas por CPU
 resource "aws_cloudwatch_metric_alarm" "cpu_high" {
-    count               = local.is_ec2 ? 1 : 0
+    count               = local.is_ec2 && !var.ecs_connect ? 1 : 0
     alarm_name          = "ec2-cpu-high-${var.name_main}"
     comparison_operator = "GreaterThanOrEqualToThreshold"
     evaluation_periods  = 2
@@ -483,7 +496,7 @@ resource "aws_cloudwatch_metric_alarm" "cpu_high" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "cpu_low" {
-    count               = local.is_ec2 ? 1 : 0
+    count               = local.is_ec2 && !var.ecs_connect ? 1 : 0
     alarm_name          = "ec2-cpu-low-${var.name_main}"
     comparison_operator = "LessThanOrEqualToThreshold"
     evaluation_periods  = 2
@@ -509,7 +522,7 @@ resource "aws_cloudwatch_metric_alarm" "cpu_low" {
 
 # Alarmas por Memory
 resource "aws_cloudwatch_metric_alarm" "memory_high" {
-    count               = local.is_ec2 ? 1 : 0
+    count               = local.is_ec2 && !var.ecs_connect ? 1 : 0
     alarm_name          = "ec2-memory-high-${var.name_main}"
     comparison_operator = "GreaterThanOrEqualToThreshold"
     evaluation_periods  = 2
@@ -534,7 +547,7 @@ resource "aws_cloudwatch_metric_alarm" "memory_high" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "memory_low" {
-    count               = local.is_ec2 ? 1 : 0
+    count               = local.is_ec2 && !var.ecs_connect ? 1 : 0
     alarm_name          = "ec2-memory-low-${var.name_main}"
     comparison_operator = "LessThanOrEqualToThreshold"
     evaluation_periods  = 2
@@ -564,7 +577,7 @@ resource "aws_ecs_capacity_provider" "ecs_capacity_provider" {
 
     auto_scaling_group_provider {
         auto_scaling_group_arn         = aws_autoscaling_group.autoscaling_group[0].arn
-        managed_termination_protection = "DISABLED"
+        managed_termination_protection = "ENABLED"
 
         managed_scaling {
             instance_warmup_period    = 300

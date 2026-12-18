@@ -93,8 +93,8 @@ variable "asg_desired_capacity" {
 }
 
 variable "asg_min_size" {
-    default     = 2
-    description = "Minimum number of EC2 instances in the Auto Scaling Group. Only used when launch_type = 'EC2'"
+    default     = 1
+    description = "Minimum number of EC2 instances in the Auto Scaling Group. ECS-connected groups are always kept at 1 or more."
     type        = number
 }
 
